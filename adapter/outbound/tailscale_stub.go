@@ -26,3 +26,6 @@ type TailscaleOption struct {
 func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 	return nil, fmt.Errorf("tailscale support is disabled by \"no_tailscale\" build tag or not include \"with_gvisor\" build tag")
 }
+
+// Warmup does nothing when tailscale support is not compiled in.
+func (t *Tailscale) Warmup() {}

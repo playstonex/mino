@@ -225,29 +225,59 @@ func (t *Tailscale) watchBackendState() {
 
 	backendInitialized := false
 	exitNodeNeedsStatus := tailscaleExitNodeNeedsStatus(t.option)
+	exitNodeApplied := !exitNodeNeedsStatus
+	reporter := &tailscaleLoginReporter{name: t.Name()}
+	// The watcher stays open for the life of the outbound: the host needs the
+	// login URL while the node is signed out, and a later sign-out (key expiry)
+	// has to be reported again.
 	for {
 		n, err := watcher.Next()
 		if err != nil {
 			t.setBackendInitialized(err)
 			return
 		}
+		if n.BrowseToURL != nil {
+			reporter.needsLogin(*n.BrowseToURL)
+		}
 		if n.State == nil {
 			continue
 		}
+		state := *n.State
 
-		if *n.State != ipn.NoState && !backendInitialized {
+		if state != ipn.NoState && !backendInitialized {
 			t.setBackendInitialized(nil)
 			backendInitialized = true
-			if !exitNodeNeedsStatus {
-				return
-			}
 		}
-		if exitNodeNeedsStatus && *n.State == ipn.Running {
-			if err := t.applyExitNodePrefs(t.ctx); err != nil {
-				log.Warnln("[Tailscale](%s) set exit node failed: %v", t.Name(), err)
+		switch state {
+		case ipn.NeedsLogin:
+			reporter.leftRunning()
+			// BrowseToURL can arrive before or after the state change; the
+			// status carries the same URL, so ask for it too.
+			if st, err := lc.StatusWithoutPeers(t.ctx); err == nil && st != nil {
+				reporter.needsLogin(st.AuthURL)
 			}
-			return
+		case ipn.Running:
+			reporter.running()
+			if !exitNodeApplied {
+				if err := t.applyExitNodePrefs(t.ctx); err != nil {
+					log.Warnln("[Tailscale](%s) set exit node failed: %v", t.Name(), err)
+				}
+				exitNodeApplied = true
+			}
+		default:
+			reporter.leftRunning()
 		}
+	}
+}
+
+// Warmup starts the node without waiting for the first connection, so a node
+// that still needs to sign in reports its login URL right away. It is safe to
+// call more than once and returns when the backend is initialized.
+func (t *Tailscale) Warmup() {
+	ctx, cancel := context.WithTimeout(t.ctx, 30*time.Second)
+	defer cancel()
+	if err := t.ensureStarted(ctx); err != nil {
+		log.Warnln("[Tailscale](%s) warm-up failed: %v", t.Name(), err)
 	}
 }
 

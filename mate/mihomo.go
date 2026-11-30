@@ -142,9 +142,16 @@ func Start(config *ServerConfig, platformInterface PlatformInterface) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "[mate] Start: socketHook set, calling globalService.Start()\n")
-	return globalService.Start()
+	installTailscaleLoginNotifier(platformInterface)
+	if err := globalService.Start(); err != nil {
+		removeTailscaleLoginNotifier()
+		return err
+	}
+	warmupTailscaleOutbounds()
+	return nil
 }
 func Close() error {
+	removeTailscaleLoginNotifier()
 	C.SetTunPacketInterceptor(nil)
 	globalOverlayTransport.Reset()
 	dialer.DefaultSocketHook = nil
