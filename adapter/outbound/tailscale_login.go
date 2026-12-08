@@ -1,6 +1,21 @@
 package outbound
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+
+	C "github.com/metacubex/mihomo/constant"
+)
+
+// AsTailscale returns the tailscale outbound behind a proxy adapter. Parsed
+// proxies are wrapped in an auto-close adapter (adapter.ParseProxy), so a plain
+// type assertion on the adapter never matches.
+func AsTailscale(a C.ProxyAdapter) (*Tailscale, bool) {
+	if wrapped, ok := a.(*autoCloseProxyAdapter); ok {
+		a = wrapped.ProxyAdapter
+	}
+	t, ok := a.(*Tailscale)
+	return t, ok
+}
 
 // Tailscale login states reported to the host application.
 const (
@@ -9,12 +24,18 @@ const (
 	TailscaleStateNeedsLogin = "needs-login"
 	// TailscaleStateRunning means the node is signed in and connected.
 	TailscaleStateRunning = "running"
+	// TailscaleStateStarting means the host asked the node to start.
+	TailscaleStateStarting = "starting"
+	// TailscaleStateError means the node could not start. The event carries
+	// the error text.
+	TailscaleStateError = "error"
 )
 
-// TailscaleLoginNotifier receives login state changes of a tailscale
-// outbound: its name, one of the TailscaleState* values, and the login URL
-// (only for TailscaleStateNeedsLogin).
-type TailscaleLoginNotifier func(name, state, authURL string)
+// TailscaleLoginNotifier receives state changes of a tailscale outbound: its
+// name, one of the TailscaleState* values, and a detail: the login URL for
+// TailscaleStateNeedsLogin, the error text for TailscaleStateError, otherwise
+// empty.
+type TailscaleLoginNotifier func(name, state, detail string)
 
 var tailscaleLoginNotifier atomic.Pointer[TailscaleLoginNotifier]
 
@@ -29,9 +50,9 @@ func SetTailscaleLoginNotifier(fn TailscaleLoginNotifier) {
 	tailscaleLoginNotifier.Store(&fn)
 }
 
-func notifyTailscaleLogin(name, state, authURL string) {
+func notifyTailscaleLogin(name, state, detail string) {
 	if fn := tailscaleLoginNotifier.Load(); fn != nil {
-		(*fn)(name, state, authURL)
+		(*fn)(name, state, detail)
 	}
 }
 
@@ -41,6 +62,18 @@ type tailscaleLoginReporter struct {
 	name      string
 	lastState string
 	lastURL   string
+}
+
+// signedOut reports that the node needs to sign in before the control server
+// has sent the page for it, so the host can say what it is waiting for. A
+// page already reported is not withdrawn.
+func (r *tailscaleLoginReporter) signedOut() {
+	if r.lastState == TailscaleStateNeedsLogin {
+		return
+	}
+	r.lastState = TailscaleStateNeedsLogin
+	r.lastURL = ""
+	notifyTailscaleLogin(r.name, TailscaleStateNeedsLogin, "")
 }
 
 func (r *tailscaleLoginReporter) needsLogin(authURL string) {

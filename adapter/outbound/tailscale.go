@@ -228,6 +228,7 @@ func (t *Tailscale) watchBackendState() {
 	watcher, err := lc.WatchIPNBus(t.ctx, ipn.NotifyInitialState)
 	if err != nil {
 		t.setBackendInitialized(err)
+		t.notifyTailscaleFailure(fmt.Errorf("watch backend: %w", err))
 		return
 	}
 	defer watcher.Close()
@@ -243,6 +244,7 @@ func (t *Tailscale) watchBackendState() {
 		n, err := watcher.Next()
 		if err != nil {
 			t.setBackendInitialized(err)
+			t.notifyTailscaleFailure(fmt.Errorf("watch backend: %w", err))
 			return
 		}
 		if n.BrowseToURL != nil {
@@ -262,8 +264,12 @@ func (t *Tailscale) watchBackendState() {
 			reporter.leftRunning()
 			// BrowseToURL can arrive before or after the state change; the
 			// status carries the same URL, so ask for it too.
-			if st, err := lc.StatusWithoutPeers(t.ctx); err == nil && st != nil {
+			if st, err := lc.StatusWithoutPeers(t.ctx); err == nil && st != nil && st.AuthURL != "" {
 				reporter.needsLogin(st.AuthURL)
+			} else {
+				// The page comes from the control server and can take a while,
+				// or never come when the server is unreachable.
+				reporter.signedOut()
 			}
 		case ipn.Running:
 			reporter.running()
@@ -283,11 +289,25 @@ func (t *Tailscale) watchBackendState() {
 // that still needs to sign in reports its login URL right away. It is safe to
 // call more than once and returns when the backend is initialized.
 func (t *Tailscale) Warmup() {
+	log.Infoln("[Tailscale](%s) warm-up: starting node", t.Name())
+	notifyTailscaleLogin(t.Name(), TailscaleStateStarting, "")
 	ctx, cancel := context.WithTimeout(t.ctx, 30*time.Second)
 	defer cancel()
 	if err := t.ensureStarted(ctx); err != nil {
 		log.Warnln("[Tailscale](%s) warm-up failed: %v", t.Name(), err)
+		t.notifyTailscaleFailure(err)
+		return
 	}
+	log.Infoln("[Tailscale](%s) warm-up: backend initialized", t.Name())
+}
+
+// notifyTailscaleFailure tells the host why the node could not start, unless
+// the outbound is shutting down (closing is not a failure).
+func (t *Tailscale) notifyTailscaleFailure(err error) {
+	if err == nil || t.ctx.Err() != nil {
+		return
+	}
+	notifyTailscaleLogin(t.Name(), TailscaleStateError, err.Error())
 }
 
 func (t *Tailscale) setBackendInitialized(err error) {

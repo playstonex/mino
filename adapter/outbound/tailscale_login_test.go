@@ -56,6 +56,24 @@ func TestTailscaleLoginReporterReportsSignOutAfterRunning(t *testing.T) {
 	}
 }
 
+func TestTailscaleLoginReporterSignedOutBeforeThePageArrives(t *testing.T) {
+	events := captureTailscaleLogin(t)
+	r := &tailscaleLoginReporter{name: "ts"}
+
+	r.signedOut()
+	r.signedOut()
+	r.needsLogin("https://login.example/a")
+	r.signedOut() // a page already reported is not withdrawn
+
+	want := []loginEvent{
+		{"ts", TailscaleStateNeedsLogin, ""},
+		{"ts", TailscaleStateNeedsLogin, "https://login.example/a"},
+	}
+	if !reflect.DeepEqual(*events, want) {
+		t.Fatalf("events = %v, want %v", *events, want)
+	}
+}
+
 func TestTailscaleLoginNotifierIsOptional(t *testing.T) {
 	SetTailscaleLoginNotifier(nil)
 	r := &tailscaleLoginReporter{name: "ts"}
