@@ -145,6 +145,15 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 		backendInitCh: make(chan struct{}),
 	}
 	outbound.dialer = option.NewDialer(outbound.DialOptions())
+	// UDP sockets (WireGuard, STUN) are bound on this device, never through
+	// dialer-proxy: a proxy can only relay to a known destination, and magicsock
+	// asks for a plain local port ("failed to bind any ports"). Control and DERP
+	// are TCP and still use the dialer above; when direct UDP is blocked,
+	// Tailscale falls back to DERP over that TCP path.
+	packetDialer := outbound.dialer
+	if option.DialerProxy != "" && option.DialerForAPI == nil {
+		packetDialer = dialer.NewDialer(outbound.DialOptions()...)
+	}
 	outbound.server = &tsnet.Server{
 		Dir:        option.StateDir,
 		Hostname:   option.Hostname,
@@ -159,7 +168,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 		},
 		SystemPacketListener: func(ctx context.Context, network, address string) (net.PacketConn, error) {
 			log.Debugln("[Tailscale](%s) SystemPacketListener: start listen %s %s", option.Name, network, address)
-			pc, err := outbound.dialer.ListenPacket(ctx, network, address, netip.AddrPort{})
+			pc, err := packetDialer.ListenPacket(ctx, network, address, netip.AddrPort{})
 			log.Debugln("[Tailscale](%s) SystemPacketListener: finish listen %s %s, err: %v", option.Name, network, address, err)
 			return pc, err
 		},
