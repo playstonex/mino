@@ -2,7 +2,10 @@
 
 package outbound
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 type Tailscale struct {
 	*Base
@@ -29,3 +32,8 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 
 // Warmup does nothing when tailscale support is not compiled in.
 func (t *Tailscale) Warmup() {}
+
+// Snapshot reports that tailscale support is not compiled in.
+func (t *Tailscale) Snapshot(ctx context.Context) (*TailscaleSnapshot, error) {
+	return nil, fmt.Errorf("tailscale support is disabled")
+}

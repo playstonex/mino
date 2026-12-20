@@ -1,6 +1,10 @@
 package mate
 
 import (
+	"context"
+	"encoding/json"
+	"time"
+
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
@@ -64,4 +68,43 @@ func warmupTailscaleOutbounds() {
 	if started > 0 {
 		log.Infoln("[Tailscale] warming up %d outbound(s)", started)
 	}
+}
+
+// TailscaleSnapshotJSON returns the tailnet devices the tailscale outbound
+// sees. It never starts a node. The JSON always has the same keys: with no
+// tailscale outbound, or a node that has not started, state says so and peers
+// is empty.
+func TailscaleSnapshotJSON() string {
+	var chosen *outbound.Tailscale
+	for name, proxy := range tunnel.Proxies() {
+		ts, ok := outbound.AsTailscale(proxy.Adapter())
+		if !ok {
+			continue
+		}
+		if chosen == nil || name == "violet-tailscale" {
+			chosen = ts
+		}
+	}
+	snapshot := &outbound.TailscaleSnapshot{
+		State:  outbound.TailscaleSnapshotNone,
+		Peers:  []outbound.TailscalePeer{},
+		Health: []string{},
+	}
+	if chosen != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		result, err := chosen.Snapshot(ctx)
+		cancel()
+		if err != nil {
+			snapshot.Name = chosen.Name()
+			snapshot.State = outbound.TailscaleSnapshotError
+			snapshot.Health = append(snapshot.Health, err.Error())
+		} else {
+			snapshot = result
+		}
+	}
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		return "{}"
+	}
+	return string(data)
 }
